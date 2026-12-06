@@ -4,9 +4,10 @@
 
 import 'package:flutter/material.dart';
 
+import 'logic/time_format.dart';
 import 'logic/usage_check.dart';
 import 'models/app_event.dart';
-import 'models/tracked_app.dart';
+import 'models/gate_info.dart';
 import 'screens/gate_screen.dart';
 import 'screens/limit_reached_screen.dart';
 import 'screens/sudoku_screen.dart';
@@ -29,8 +30,8 @@ void showEvents(List<TriggeredEvent> events) {
         MaterialPageRoute(
           builder: (_) => LimitReachedScreen(
             appName: app.name,
-            usedMinutes: triggered.usedMinutes,
-            limitMinutes: app.limitMinutes ?? triggered.usedMinutes,
+            usedSeconds: triggered.usedSeconds,
+            limitSeconds: app.limitSeconds ?? triggered.usedSeconds,
           ),
         ),
       );
@@ -38,8 +39,9 @@ void showEvents(List<TriggeredEvent> events) {
       messengerKey.currentState?.showSnackBar(
         SnackBar(
           content: Text(
-            '${app.name}: ${triggered.usedMinutes} of ${app.limitMinutes} '
-            'min used, 80% of your daily goal.',
+            '${app.name}: ${formatDuration(triggered.usedSeconds)} of '
+            '${formatDuration(app.limitSeconds ?? 0)} used, 80% of your '
+            'daily limit.',
           ),
         ),
       );
@@ -63,13 +65,14 @@ Future<void> refreshAndShowEvents() async {
   }
 }
 
-/// Opens the puzzle that must be solved before [app] can be used again.
-void showGate(TrackedApp app) {
+/// Opens the puzzle that must be solved before the blocked app can be
+/// used again.
+void showGate(GateInfo gate) {
   final navigator = navigatorKey.currentState;
   if (navigator == null) return;
   // Only one gate at a time: close anything left open from before.
   navigator.popUntil((route) => route.isFirst);
-  navigator.push(MaterialPageRoute(builder: (_) => GateScreen(app: app)));
+  navigator.push(MaterialPageRoute(builder: (_) => GateScreen(gate: gate)));
 }
 
 /// Opens the right screen after a tap on a notification or its buttons.
@@ -86,14 +89,14 @@ void handleNotificationTap(NotificationTap tap) {
 
     case NotificationTarget.limitScreen:
       final app = appState.trackedApp(tap.packageName);
-      final limit = app?.limitMinutes;
+      final limit = app?.limitSeconds;
       if (app == null || limit == null) return;
       navigator.push(
         MaterialPageRoute(
           builder: (_) => LimitReachedScreen(
             appName: app.name,
-            usedMinutes: appState.minutesToday(app.packageName) ?? limit,
-            limitMinutes: limit,
+            usedSeconds: appState.secondsToday(app.packageName) ?? limit,
+            limitSeconds: limit,
           ),
         ),
       );

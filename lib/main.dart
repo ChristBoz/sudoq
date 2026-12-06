@@ -4,7 +4,7 @@
 import 'package:flutter/material.dart';
 
 import 'navigation.dart';
-import 'screens/dashboard_screen.dart';
+import 'screens/home_shell.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/background_service.dart';
 import 'services/blocker_service.dart';
@@ -12,6 +12,7 @@ import 'services/notification_service.dart';
 import 'services/storage_service.dart';
 import 'services/usage_service.dart';
 import 'state/app_state.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,6 +41,11 @@ class SudoqApp extends StatefulWidget {
 class _SudoqAppState extends State<SudoqApp> {
   late final AppLifecycleListener _lifecycle;
 
+  // Decided once at launch; onboarding moves on to the main screen itself.
+  late final Widget _firstScreen = appState.onboarded
+      ? const HomeShell()
+      : const OnboardingScreen();
+
   @override
   void initState() {
     super.initState();
@@ -67,16 +73,18 @@ class _SudoqAppState extends State<SudoqApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'suDOq',
-      navigatorKey: navigatorKey,
-      scaffoldMessengerKey: messengerKey,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+    // Rebuilt when the state changes, so the theme setting applies at once.
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) => MaterialApp(
+        title: 'suDOq',
+        navigatorKey: navigatorKey,
+        scaffoldMessengerKey: messengerKey,
+        theme: buildTheme(Brightness.light),
+        darkTheme: buildTheme(Brightness.dark),
+        themeMode: themeModeFrom(appState.themeMode),
+        home: _firstScreen,
       ),
-      home: appState.onboarded
-          ? const DashboardScreen()
-          : const OnboardingScreen(),
     );
   }
 }

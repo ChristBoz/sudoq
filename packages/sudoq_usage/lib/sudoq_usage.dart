@@ -1,6 +1,6 @@
 // DART SIDE OF THE KOTLIN BRIDGE.
 // One method per Kotlin method, returning raw values. No app rules here:
-// the app's services/usage_service.dart turns these into app models.
+// the app's services/ turn these into app models.
 
 import 'package:flutter/services.dart';
 
@@ -20,19 +20,42 @@ class RawInstalledApp {
   final int category;
 }
 
-/// Raw foreground time between two moments.
+/// Raw usage between two moments.
 class RawUsage {
-  const RawUsage({required this.eventCount, required this.usageMs});
+  const RawUsage({
+    required this.eventCount,
+    required this.usageMs,
+    required this.launches,
+    required this.unlocks,
+  });
 
   /// How many usage events Android returned. 0 = Android had no data.
   final int eventCount;
 
   /// Package name -> milliseconds in the foreground.
   final Map<String, int> usageMs;
+
+  /// Package name -> how many times the app was opened.
+  final Map<String, int> launches;
+
+  /// How many times the phone was unlocked.
+  final int unlocks;
+}
+
+/// An app the blocker just stopped, and why.
+class RawGate {
+  const RawGate({required this.packageName, required this.reason});
+
+  final String packageName;
+
+  /// "limit" (daily goal reached) or "focus" (focus mode is on).
+  final String reason;
 }
 
 class SudoqUsage {
   static const _channel = MethodChannel('sudoq_usage');
+
+  // ---- Usage ---------------------------------------------------------------
 
   /// Whether "Usage access" is switched on for this app.
   static Future<bool> hasUsageAccess() async =>
@@ -42,7 +65,7 @@ class SudoqUsage {
   static Future<void> openUsageSettings() =>
       _channel.invokeMethod<void>('openUsageSettings');
 
-  /// Apps with a launcher icon, excluding this app.
+  /// Apps with a launcher icon, excluding this app and home-screen apps.
   static Future<List<RawInstalledApp>> getInstalledApps() async {
     final raw = await _channel.invokeListMethod<Map>('getInstalledApps') ?? [];
     return [
@@ -55,8 +78,7 @@ class SudoqUsage {
     ];
   }
 
-  /// Foreground time per app between [startMs] and [endMs]
-  /// (milliseconds since 1970).
+  /// Usage per app between [startMs] and [endMs] (milliseconds since 1970).
   static Future<RawUsage> getUsage({
     required int startMs,
     required int endMs,
@@ -65,15 +87,39 @@ class SudoqUsage {
       'start': startMs,
       'end': endMs,
     });
-    final usage = (raw?['usageMs'] as Map?) ?? const {};
+    Map<String, int> numbers(Object? value) => {
+      for (final entry in ((value as Map?) ?? const {}).entries)
+        entry.key as String: (entry.value as num).toInt(),
+    };
     return RawUsage(
       eventCount: (raw?['eventCount'] as int?) ?? 0,
-      usageMs: {
-        for (final entry in usage.entries)
-          entry.key as String: (entry.value as num).toInt(),
-      },
+      usageMs: numbers(raw?['usageMs']),
+      launches: numbers(raw?['launches']),
+      unlocks: (raw?['unlocks'] as int?) ?? 0,
     );
   }
+
+  /// Foreground milliseconds in each one-hour slice after [startMs].
+  /// [packages] limits the count to those apps; null counts everything.
+  static Future<List<int>> getHourlyUsage({
+    required int startMs,
+    required int endMs,
+    List<String>? packages,
+  }) async {
+    final raw = await _channel.invokeListMethod<Object?>('getHourlyUsage', {
+      'start': startMs,
+      'end': endMs,
+      'packages': packages,
+    });
+    return [for (final value in raw ?? const []) (value as num).toInt()];
+  }
+
+  /// An app's icon as PNG bytes, or null if the app is not found.
+  static Future<Uint8List?> getAppIcon(String packageName, {int size = 96}) =>
+      _channel.invokeMethod<Uint8List>('getAppIcon', {
+        'package': packageName,
+        'size': size,
+      });
 
   // ---- Blocker -------------------------------------------------------------
 
@@ -86,14 +132,33 @@ class SudoqUsage {
   static Future<void> openOverlaySettings() =>
       _channel.invokeMethod<void>('openOverlaySettings');
 
+  /// Whether battery optimisation is off for this app, so Android's
+  /// battery saver will not stop the blocker in the background.
+  static Future<bool> isBatteryUnrestricted() async =>
+      await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
+
+  /// Opens this app's page in Android settings, to set battery usage to
+  /// "Unrestricted".
+  static Future<void> openBatterySettings() =>
+      _channel.invokeMethod<void>('openBatterySettings');
+
   /// Saves the blocker's rules (see BlockerConfig.kt for the JSON shape)
   /// and starts or stops the background service to match.
   static Future<void> configureBlocker(String json) =>
       _channel.invokeMethod<void>('configureBlocker', {'json': json});
 
-  /// The package the blocker just stopped, or null. Reading it clears it.
-  static Future<String?> takePendingGate() =>
-      _channel.invokeMethod<String>('takePendingGate');
+  /// The app the blocker just stopped, or null. Reading it clears it.
+  static Future<RawGate?> takePendingGate() async {
+    final raw = await _channel.invokeMapMethod<String, dynamic>(
+      'takePendingGate',
+    );
+    final packageName = raw?['package'] as String?;
+    if (packageName == null) return null;
+    return RawGate(
+      packageName: packageName,
+      reason: raw?['reason'] as String? ?? 'limit',
+    );
+  }
 
   /// The puzzle for [packageName] was solved: allow the app until the user
   /// leaves it, and bring it back to the front.

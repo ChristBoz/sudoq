@@ -1,4 +1,4 @@
-// SERVICES: the only code that talks to the outside world.
+﻿// SERVICES: the only code that talks to the outside world.
 // This one asks Android to run a usage check from time to time while the
 // app is closed, and contains the code that runs then.
 //
@@ -87,12 +87,12 @@ Future<void> runBackgroundCheck({
     if (triggered.event == AppEvent.limitReached) {
       await notifications.showLimitReached(
         app: triggered.app,
-        usedMinutes: triggered.usedMinutes,
+        usedSeconds: triggered.usedSeconds,
       );
     } else {
       await notifications.showWarning(
         app: triggered.app,
-        usedMinutes: triggered.usedMinutes,
+        usedSeconds: triggered.usedSeconds,
       );
     }
   }

@@ -5,11 +5,14 @@
 import 'package:flutter/foundation.dart';
 
 import '../logic/day_rollover.dart';
+import '../logic/focus_logic.dart';
 import '../logic/goal_suggestion.dart';
 import '../logic/usage_check.dart';
 import '../models/app_settings.dart';
 import '../models/day_flags.dart';
 import '../models/day_usage.dart';
+import '../models/focus_settings.dart';
+import '../models/gate_info.dart';
 import '../models/installed_app.dart';
 import '../models/tracked_app.dart';
 import '../models/usage_result.dart';
@@ -19,6 +22,9 @@ import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../services/usage_monitor.dart';
 import '../services/usage_service.dart';
+
+/// One line of a usage list: an app and its minutes.
+typedef AppMinutes = ({String packageName, int minutes});
 
 class AppState extends ChangeNotifier {
   AppState({
@@ -44,18 +50,27 @@ class AppState extends ChangeNotifier {
   AppSettings _settings = AppSettings();
   DayFlags? _flags;
   Future<List<TriggeredEvent>>? _refreshing;
+  final Map<String, Future<Uint8List?>> _icons = {};
+  Map<String, String> _names = {};
 
-  // ---- What the screens read ---------------------------------------------
+  // ---- Settings the screens read -----------------------------------------
 
   bool get onboarded => _settings.onboarded;
   bool get monitoringPaused => _settings.monitoringPaused;
   bool get notificationsEnabled => _settings.notificationsEnabled;
 
-  /// Whether opening an app past its goal requires solving a Sudoku.
+  /// Whether opening a blocked app requires solving a Sudoku.
   bool get blockingEnabled => _settings.blockingEnabled;
 
-  /// The apps the user chose to monitor.
+  /// 'system', 'light' or 'dark'.
+  String get themeMode => _settings.themeMode;
+
+  /// The apps with a daily limit.
   List<TrackedApp> get trackedApps => List.unmodifiable(_settings.tracked);
+
+  FocusSettings get focus => _settings.focus;
+
+  // ---- Permissions -------------------------------------------------------
 
   /// Whether "Usage access" is switched on in Android settings.
   bool usageAccessGranted = false;
@@ -64,10 +79,26 @@ class AppState extends ChangeNotifier {
   /// bring the puzzle to the front without it.
   bool overlayGranted = false;
 
+  /// Whether battery optimisation is off for suDOq. When it is on, the
+  /// phone may stop the blocker and the Sudoku silently stops appearing.
+  bool batteryUnrestricted = true;
+
+  /// True when blocking is wanted but the battery saver could stop it.
+  bool get batteryRisk =>
+      blockingEnabled &&
+      !monitoringPaused &&
+      !batteryUnrestricted &&
+      (trackedApps.any((a) => a.limitSeconds != null) ||
+          focus.packages.isNotEmpty);
+
+  Future<void> openBatterySettings() => _blocker.openBatterySettings();
+
+  // ---- Usage -------------------------------------------------------------
+
   /// Today's usage, or the reason there is none.
   UsageResult usage = const UsageUnavailable(UsageProblem.noPermission);
 
-  /// Apps on the phone. Null until loaded for the "Select apps" screen.
+  /// Apps on the phone. Null until loaded.
   List<InstalledApp>? installedApps;
 
   /// The six days before today. Null until loaded.
@@ -88,6 +119,14 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  /// The name to show for a package.
+  String appName(String packageName) =>
+      _names[packageName] ?? trackedApp(packageName)?.name ?? packageName;
+
+  /// The app's icon as PNG bytes. Each icon is fetched once.
+  Future<Uint8List?> iconFor(String packageName) =>
+      _icons.putIfAbsent(packageName, () => _usage.appIcon(packageName));
+
   int simulatedMinutes(String packageName) => _simulated[packageName] ?? 0;
 
   /// Minutes to show for an app today, or null when there is no reading
@@ -101,10 +140,106 @@ class AppState extends ChangeNotifier {
     return simulated > 0 ? simulated : null;
   }
 
-  /// A goal to offer in the goal editor, or null if there is not enough
+  /// Seconds used today, for comparing with a limit, or null when there
+  /// is no reading.
+  int? secondsToday(String packageName) {
+    final simulated = simulatedMinutes(packageName) * 60;
+    final reading = usage;
+    if (reading is UsageData) {
+      return reading.secondsFor(packageName) + simulated;
+    }
+    return simulated > 0 ? simulated : null;
+  }
+
+  /// How many times an app was opened today, or null without a reading.
+  int? launchesToday(String packageName) {
+    final reading = usage;
+    return reading is UsageData ? reading.launchesFor(packageName) : null;
+  }
+
+  /// How many times the phone was unlocked today, or null without a
+  /// reading.
+  int? get unlocksToday {
+    final reading = usage;
+    return reading is UsageData ? reading.unlocks : null;
+  }
+
+  /// Today's minutes for every app, including simulated minutes, or null
+  /// when there is no reading.
+  Map<String, int>? get todayMinutes {
+    final reading = usage;
+    if (reading is! UsageData && _simulated.isEmpty) return null;
+    final minutes = <String, int>{if (reading is UsageData) ...reading.minutes};
+    for (final entry in _simulated.entries) {
+      minutes[entry.key] = (minutes[entry.key] ?? 0) + entry.value;
+    }
+    return minutes;
+  }
+
+  /// The apps used in [minutes], most used first. Home screens, system
+  /// screens and suDOq itself are left out.
+  List<AppMinutes> rank(Map<String, int> minutes) {
+    final apps = <AppMinutes>[
+      for (final entry in minutes.entries)
+        if (entry.value > 0 && _isRealApp(entry.key))
+          (packageName: entry.key, minutes: entry.value),
+    ];
+    apps.sort((a, b) {
+      final byMinutes = b.minutes.compareTo(a.minutes);
+      return byMinutes != 0
+          ? byMinutes
+          : appName(a.packageName).compareTo(appName(b.packageName));
+    });
+    return apps;
+  }
+
+  /// Total screen time in [minutes], counting the same apps as [rank].
+  int totalOf(Map<String, int> minutes) =>
+      rank(minutes).fold(0, (sum, app) => sum + app.minutes);
+
+  /// The last seven days, oldest first, ending with today. Null until
+  /// the past days are loaded.
+  List<DayUsage>? get week {
+    final past = pastDays;
+    if (past == null) return null;
+    return [
+      ...past,
+      DayUsage(day: startOfDay(_clock()), minutes: todayMinutes),
+    ];
+  }
+
+  /// Minutes used in each hour of today (24 values), for one app or for
+  /// all apps. Null when there is no reading.
+  Future<List<int>?> hourlyToday({String? packageName}) async {
+    final now = _clock();
+    final midnight = startOfDay(now);
+    final deletedToday =
+        (_settings.historyStartMs ?? 0) > midnight.millisecondsSinceEpoch;
+    if (deletedToday) return null; // would count usage that was deleted
+
+    final packages = packageName != null ? [packageName] : _names.keys.toList();
+    final slices = await _usage.hourlyUsage(midnight, now, packages: packages);
+    if (slices == null) return null;
+    return [for (var hour = 0; hour < 24; hour++) _at(slices, hour)];
+  }
+
+  int _at(List<int> values, int index) =>
+      index < values.length ? values[index] : 0;
+
+  bool _isRealApp(String packageName) {
+    final installed = installedApps;
+    if (installed == null || installed.isEmpty) return true;
+    return _names.containsKey(packageName);
+  }
+
+  // ---- Goal suggestion ---------------------------------------------------
+
+  /// A limit to offer in the editor, in seconds, or null if there is not enough
   /// history yet (FR05).
-  int? suggestedGoal(String packageName) =>
-      suggestGoal(_pastMinutes(packageName));
+  int? suggestedGoal(String packageName) {
+    final minutes = suggestGoal(_pastMinutes(packageName));
+    return minutes == null ? null : minutes * 60;
+  }
 
   /// The recent daily average behind [suggestedGoal].
   int recentAverage(String packageName) =>
@@ -125,59 +260,21 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Starts notifications and the background check, then reads usage.
-  /// Returns warnings that became due while the app was closed.
+  /// Starts notifications, the background check and the blocker, then
+  /// reads usage. Returns warnings that became due while the app was
+  /// closed.
   Future<List<TriggeredEvent>> start({NotificationTapHandler? onTap}) async {
     await _notifications.init(onTap: onTap);
     await _syncBackground();
     await _syncBlocker();
-    return refresh();
+    final events = await refresh();
+    // Names, icons and the week chart arrive after the first numbers.
+    await loadInstalledApps();
+    await loadPastDays();
+    return events;
   }
 
-  // ---- Blocker -----------------------------------------------------------
-
-  /// The app the blocker just stopped, if any. The puzzle must be shown
-  /// for it. Asking clears it, so it is reported only once.
-  Future<TrackedApp?> takePendingGate() async {
-    final packageName = await _blocker.takePendingGate();
-    if (packageName == null) return null;
-    return trackedApp(packageName) ??
-        TrackedApp(packageName: packageName, name: 'This app');
-  }
-
-  /// The puzzle was solved: the app can be used until the user leaves it.
-  Future<void> passGate(TrackedApp app) => _blocker.passGate(app.packageName);
-
-  /// The user chose not to solve the puzzle: back to the home screen.
-  Future<void> leaveGate() => _blocker.goHome();
-
-  Future<void> openOverlaySettings() => _blocker.openOverlaySettings();
-
-  Future<void> setBlockingEnabled(bool value) async {
-    _settings.blockingEnabled = value;
-    await _save();
-  }
-
-  /// Sends the current goals to the blocker and switches it on or off.
-  Future<void> _syncBlocker() => _blocker.configure(
-    enabled:
-        _settings.onboarded &&
-        _settings.blockingEnabled &&
-        !_settings.monitoringPaused,
-    historyStartMs: _settings.historyStartMs,
-    rules: {
-      for (final app in _settings.tracked)
-        if (app.limitMinutes != null)
-          app.packageName: BlockRule(
-            limitMinutes: app.limitMinutes!,
-            extraMinutes: simulatedMinutes(app.packageName),
-          ),
-    },
-  );
-
-  // ---- Usage -------------------------------------------------------------
-
-  /// Re-reads permission and today's usage, and applies the goal rules.
+  /// Re-reads permissions and today's usage, and applies the limit rules.
   ///
   /// Returns the warnings and notices to show now. Each is returned only
   /// once per app per day.
@@ -195,17 +292,26 @@ class AppState extends ChangeNotifier {
     usage = result.usage;
     _flags = result.flags;
     overlayGranted = await _blocker.hasOverlayPermission();
+    batteryUnrestricted = await _blocker.isBatteryUnrestricted();
     notifyListeners();
     return _settings.notificationsEnabled ? result.events : const [];
   }
 
-  /// Loads the six days before today for the weekly summary.
+  /// Loads the six days before today for the charts.
   Future<void> loadPastDays() async {
     pastDays = await _monitor.pastDays(_clock(), _settings);
     notifyListeners();
   }
 
+  Future<void> loadInstalledApps() async {
+    final apps = await _usage.installedApps();
+    installedApps = apps;
+    _names = {for (final app in apps) app.packageName: app.name};
+    notifyListeners();
+  }
+
   Future<void> openUsageSettings() => _usage.openAccessSettings();
+  Future<void> openOverlaySettings() => _blocker.openOverlaySettings();
 
   // ---- Onboarding and settings -------------------------------------------
 
@@ -228,6 +334,16 @@ class AppState extends ChangeNotifier {
     if (value) await _notifications.requestPermission();
   }
 
+  Future<void> setBlockingEnabled(bool value) async {
+    _settings.blockingEnabled = value;
+    await _save();
+  }
+
+  Future<void> setThemeMode(String value) async {
+    _settings.themeMode = value;
+    await _save();
+  }
+
   void setDemoMode(bool value) {
     demoMode = value;
     if (!value) _simulated.clear();
@@ -235,12 +351,7 @@ class AppState extends ChangeNotifier {
     _syncBlocker();
   }
 
-  // ---- Apps and goals ----------------------------------------------------
-
-  Future<void> loadInstalledApps() async {
-    installedApps = await _usage.installedApps();
-    notifyListeners();
-  }
+  // ---- Limits ------------------------------------------------------------
 
   /// Starts or stops monitoring an app (FR02).
   Future<void> setTracked(InstalledApp app, bool tracked) async {
@@ -252,22 +363,37 @@ class AppState extends ChangeNotifier {
       _settings.tracked.removeWhere((t) => t.packageName == app.packageName);
       _simulated.remove(app.packageName);
     }
-    // Stored summaries only cover the monitored apps, so rebuild them.
-    pastDays = null;
-    await _storage.saveSummaries({});
     await _save();
   }
 
-  /// Saves a new daily goal (FR04). The caller validates the number.
-  Future<void> setLimit(TrackedApp app, int minutes) async {
-    app.limitMinutes = minutes;
+  /// Gives an app a daily limit, adding it to the monitored apps if
+  /// needed (FR04). [seconds] is the limit; the caller validates it.
+  Future<void> setLimitFor(String packageName, String name, int seconds) async {
+    var app = trackedApp(packageName);
+    if (app == null) {
+      app = TrackedApp(packageName: packageName, name: name);
+      _settings.tracked.add(app);
+    }
+    await setLimit(app, seconds);
+  }
 
-    // A new goal starts fresh: its warnings may be shown again today.
+  /// Saves a new daily limit, in seconds, for a monitored app.
+  Future<void> setLimit(TrackedApp app, int seconds) async {
+    app.limitSeconds = seconds;
+
+    // A new limit starts fresh: its warnings may be shown again today.
     final flags = flagsForToday(_flags, _clock()).copy()
       ..warned.remove(app.packageName)
       ..notified.remove(app.packageName);
     _flags = flags;
     await _storage.saveFlags(flags);
+    await _save();
+  }
+
+  /// Removes an app's limit and stops monitoring it.
+  Future<void> removeLimit(String packageName) async {
+    _settings.tracked.removeWhere((t) => t.packageName == packageName);
+    _simulated.remove(packageName);
     await _save();
   }
 
@@ -293,7 +419,97 @@ class AppState extends ChangeNotifier {
     await _storage.saveFlags(_flags!);
     await _save();
     await refresh();
+    await loadPastDays();
   }
+
+  // ---- Focus mode --------------------------------------------------------
+
+  /// True while focus mode is blocking its apps right now.
+  bool get focusActive => isFocusActive(_settings.focus, _clock());
+
+  /// When the session started by hand ends, or null if none is running.
+  DateTime? get focusSessionEnds => isSessionActive(_settings.focus, _clock())
+      ? DateTime.fromMillisecondsSinceEpoch(_settings.focus.sessionUntilMs)
+      : null;
+
+  Future<void> setFocusScheduleEnabled(bool value) async {
+    _settings.focus.scheduleEnabled = value;
+    await _save();
+  }
+
+  /// Sets the daily window, in minutes after midnight.
+  Future<void> setFocusWindow({int? startMinute, int? endMinute}) async {
+    if (startMinute != null) _settings.focus.startMinute = startMinute;
+    if (endMinute != null) _settings.focus.endMinute = endMinute;
+    await _save();
+  }
+
+  /// Switches a weekday (1 = Monday ... 7 = Sunday) on or off.
+  Future<void> setFocusDay(int day, bool value) async {
+    value ? _settings.focus.days.add(day) : _settings.focus.days.remove(day);
+    await _save();
+  }
+
+  /// Adds an app to focus mode, or removes it.
+  Future<void> setFocusApp(String packageName, bool value) async {
+    value
+        ? _settings.focus.packages.add(packageName)
+        : _settings.focus.packages.remove(packageName);
+    await _save();
+  }
+
+  /// Starts focus mode now, for [minutes] minutes.
+  Future<void> startFocusSession(int minutes) async {
+    _settings.focus.sessionUntilMs = _clock()
+        .add(Duration(minutes: minutes))
+        .millisecondsSinceEpoch;
+    await _save();
+  }
+
+  Future<void> stopFocusSession() async {
+    _settings.focus.sessionUntilMs = 0;
+    await _save();
+  }
+
+  // ---- Blocker -----------------------------------------------------------
+
+  /// The app the blocker just stopped, if any. The puzzle must be shown
+  /// for it. Asking clears it, so it is reported only once.
+  Future<GateInfo?> takePendingGate() async {
+    final gate = await _blocker.takePendingGate();
+    if (gate == null) return null;
+    return GateInfo(
+      packageName: gate.packageName,
+      appName: appName(gate.packageName),
+      reason: gate.reason,
+      limitSeconds: trackedApp(gate.packageName)?.limitSeconds,
+    );
+  }
+
+  /// The puzzle was solved: the app can be used until the user leaves it.
+  Future<void> passGate(String packageName) => _blocker.passGate(packageName);
+
+  /// The user chose not to solve the puzzle: back to the home screen.
+  Future<void> leaveGate() => _blocker.goHome();
+
+  /// Sends the current limits and focus mode to the blocker and switches
+  /// it on or off.
+  Future<void> _syncBlocker() => _blocker.configure(
+    enabled:
+        _settings.onboarded &&
+        _settings.blockingEnabled &&
+        !_settings.monitoringPaused,
+    historyStartMs: _settings.historyStartMs,
+    rules: {
+      for (final app in _settings.tracked)
+        if (app.limitSeconds != null)
+          app.packageName: BlockRule(
+            limitSeconds: app.limitSeconds!,
+            extraSeconds: simulatedMinutes(app.packageName) * 60,
+          ),
+    },
+    focus: _settings.focus,
+  );
 
   // ---- Helpers -----------------------------------------------------------
 

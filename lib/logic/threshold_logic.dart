@@ -5,26 +5,26 @@ import '../models/app_event.dart';
 
 /// Decides which event, if any, the current usage should trigger.
 ///
-/// - 100% or more of the goal: [AppEvent.limitReached], once per day.
-/// - 80% or more of the goal: [AppEvent.warning80], once per day.
-/// - No goal set: always [AppEvent.none].
+/// - 100% or more of the limit: [AppEvent.limitReached], once per day.
+/// - 80% or more of the limit: [AppEvent.warning80], once per day.
+/// - No limit set: always [AppEvent.none].
 ///
-/// The caller is responsible for remembering that an event was shown
-/// (the [warned80] / [notified100] flags).
+/// Both values are in seconds. The caller is responsible for remembering
+/// that an event was shown (the [warned80] / [notified100] flags).
 AppEvent checkThreshold({
-  required int usedMinutes,
-  required int? limitMinutes,
+  required int usedSeconds,
+  required int? limitSeconds,
   required bool warned80,
   required bool notified100,
 }) {
-  if (limitMinutes == null || limitMinutes <= 0) return AppEvent.none;
+  if (limitSeconds == null || limitSeconds <= 0) return AppEvent.none;
 
-  if (usedMinutes >= limitMinutes) {
+  if (usedSeconds >= limitSeconds) {
     return notified100 ? AppEvent.none : AppEvent.limitReached;
   }
 
   // used / limit >= 80%, written with whole numbers to avoid rounding errors.
-  if (usedMinutes * 5 >= limitMinutes * 4) {
+  if (usedSeconds * 5 >= limitSeconds * 4) {
     return warned80 ? AppEvent.none : AppEvent.warning80;
   }
 

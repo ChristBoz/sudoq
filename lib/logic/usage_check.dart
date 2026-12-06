@@ -12,12 +12,12 @@ class TriggeredEvent {
   const TriggeredEvent({
     required this.app,
     required this.event,
-    required this.usedMinutes,
+    required this.usedSeconds,
   });
 
   final TrackedApp app;
   final AppEvent event;
-  final int usedMinutes;
+  final int usedSeconds;
 }
 
 /// What a check decided: what to show, and the flags to remember.
@@ -30,23 +30,23 @@ class CheckOutcome {
   final DayFlags flags;
 }
 
-/// Checks every monitored app against its goal.
+/// Checks every monitored app against its limit.
 ///
-/// [minutes] is today's usage per package. [flags] says what was already
+/// [seconds] is today's usage per package. [flags] says what was already
 /// shown today; the returned flags include whatever is triggered now.
 CheckOutcome evaluateUsage({
   required List<TrackedApp> tracked,
-  required Map<String, int> minutes,
+  required Map<String, int> seconds,
   required DayFlags flags,
 }) {
   final updated = flags.copy();
   final events = <TriggeredEvent>[];
 
   for (final app in tracked) {
-    final used = minutes[app.packageName] ?? 0;
+    final used = seconds[app.packageName] ?? 0;
     final event = checkThreshold(
-      usedMinutes: used,
-      limitMinutes: app.limitMinutes,
+      usedSeconds: used,
+      limitSeconds: app.limitSeconds,
       warned80: updated.warned.contains(app.packageName),
       notified100: updated.notified.contains(app.packageName),
     );
@@ -55,7 +55,7 @@ CheckOutcome evaluateUsage({
 
     updated.warned.add(app.packageName);
     if (event == AppEvent.limitReached) updated.notified.add(app.packageName);
-    events.add(TriggeredEvent(app: app, event: event, usedMinutes: used));
+    events.add(TriggeredEvent(app: app, event: event, usedSeconds: used));
   }
 
   return CheckOutcome(events: events, flags: updated);

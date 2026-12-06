@@ -11,6 +11,57 @@ const solution = [
 ];
 
 void main() {
+  group('random puzzles are playable', () {
+    test('every puzzle can be solved without guessing', () {
+      for (var seed = 0; seed < 500; seed++) {
+        final game = SudokuGame.random(Random(seed));
+        expect(game.solvableWithoutGuessing, isTrue, reason: 'seed $seed');
+      }
+    });
+
+    test('every puzzle keeps at least ${SudokuGame.minClues} clues', () {
+      for (var seed = 0; seed < 500; seed++) {
+        final game = SudokuGame.random(Random(seed));
+        expect(
+          game.clueCount,
+          greaterThanOrEqualTo(SudokuGame.minClues),
+          reason: 'seed $seed',
+        );
+      }
+    });
+  });
+
+  group('checking answers', () {
+    test('a digit that breaks no rule yet but is not the answer is wrong', () {
+      final game = SudokuGame();
+      // Row 2 col 2: the answer is 2. 3 conflicts with nothing yet, but
+      // leads to a dead end later: the trap that made puzzles feel
+      // impossible.
+      game.setCell(2, 2, 3);
+      expect(game.hasConflict(2, 2), isFalse);
+      expect(game.isWrong(2, 2), isTrue);
+      expect(game.wrongCount, 1);
+    });
+
+    test('correct digits, empty cells and clues are never wrong', () {
+      final game = SudokuGame();
+      game.setCell(1, 0, 3);
+      expect(game.isWrong(1, 0), isFalse);
+      expect(game.isWrong(2, 1), isFalse); // empty
+      expect(game.isWrong(0, 0), isFalse); // clue
+      expect(game.wrongCount, 0);
+    });
+
+    test('clearWrong removes only the wrong digits', () {
+      final game = SudokuGame();
+      game.setCell(2, 2, 3); // wrong
+      game.setCell(1, 3, 2); // right
+      game.clearWrong();
+      expect(game.cells[2][2], 0);
+      expect(game.cells[1][3], 2);
+    });
+  });
+
   test('clues cannot be overwritten', () {
     final game = SudokuGame();
     expect(game.isClue(0, 0), isTrue);

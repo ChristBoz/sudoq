@@ -83,7 +83,7 @@ void main() {
       t.usage.minutes = {'app.video': 45};
       final first = await t.state.refresh();
       expect(first.single.event, AppEvent.limitReached);
-      expect(first.single.usedMinutes, 45);
+      expect(first.single.usedSeconds, 45 * 60);
 
       t.usage.minutes = {'app.video': 80};
       expect(await t.state.refresh(), isEmpty);
@@ -95,7 +95,7 @@ void main() {
       await t.state.refresh();
 
       expect(t.state.minutesToday(app.packageName), 45);
-      expect(app.limitMinutes, 45);
+      expect(app.limitSeconds, 45 * 60);
     });
 
     test('warnings come back the next day', () async {
@@ -130,7 +130,7 @@ void main() {
       final app = await t.trackVideo(limit: 45);
       expect(await t.state.refresh(), hasLength(1));
 
-      await t.state.setLimit(app, 40);
+      await t.state.setLimit(app, 40 * 60);
       final again = await t.state.refresh();
       expect(again.single.event, AppEvent.limitReached);
     });
@@ -172,7 +172,7 @@ void main() {
       expect(restarted.onboarded, isTrue);
       expect(restarted.notificationsEnabled, isFalse);
       expect(restarted.trackedApps.single.name, 'Video');
-      expect(restarted.trackedApps.single.limitMinutes, 45);
+      expect(restarted.trackedApps.single.limitSeconds, 45 * 60);
     });
 
     test('a warning already shown is not repeated after a restart', () async {
@@ -213,11 +213,12 @@ void main() {
   });
 
   group('history', () {
-    test('past days are loaded for the monitored apps, oldest first', () async {
+    test('past days are loaded for every app, oldest first', () async {
       final t = TestApp(now: DateTime(2026, 11, 14, 15, 0));
       t.usage.pastDays[DateTime(2026, 11, 13)] = {
         'app.video': 50,
-        'app.other': 99,
+        'app.social': 20,
+        'app.chat': 0,
       };
       t.usage.pastDays[DateTime(2026, 11, 12)] = {};
       await t.trackVideo(limit: 45);
@@ -227,8 +228,22 @@ void main() {
       expect(days, hasLength(6));
       expect(days.first.day, DateTime(2026, 11, 8));
       expect(days.first.hasData, isFalse); // nothing from Android: a dash
-      expect(days[4].minutes, {'app.video': 0}); // used, but not this app
-      expect(days[5].minutes, {'app.video': 50}); // other apps not kept
+      expect(days[4].minutes, isEmpty); // data, but nothing was used
+      expect(days[5].minutes, {'app.video': 50, 'app.social': 20});
+    });
+
+    test('the week ends with today and includes simulated minutes', () async {
+      final t = TestApp(now: DateTime(2026, 11, 14, 15, 0));
+      t.usage.minutes = {'app.video': 30};
+      final app = await t.trackVideo(limit: 45);
+      await t.state.start();
+      t.state.setDemoMode(true);
+      await t.state.simulateUsage(app, 5);
+
+      final week = t.state.week!;
+      expect(week, hasLength(7));
+      expect(week.last.day, DateTime(2026, 11, 14));
+      expect(week.last.minutes, {'app.video': 35});
     });
 
     test('a past day is read from Android only once', () async {
@@ -255,7 +270,7 @@ void main() {
 
       t.usage.pastDays[DateTime(2026, 11, 11)] = {'app.video': 60};
       await t.state.loadPastDays();
-      expect(t.state.suggestedGoal('app.video'), 55);
+      expect(t.state.suggestedGoal('app.video'), 55 * 60);
       expect(t.state.recentAverage('app.video'), 60);
       expect(t.state.observedDays('app.video'), 3);
     });
@@ -277,7 +292,7 @@ void main() {
       expect(t.state.pastDays!.every((day) => !day.hasData), isTrue);
       expect(t.state.minutesToday(app.packageName), 0);
       expect(t.usage.queries.last.start, DateTime(2026, 11, 14, 15, 0));
-      expect(app.limitMinutes, 45); // goals are kept
+      expect(app.limitSeconds, 45 * 60); // goals are kept
     });
   });
 }

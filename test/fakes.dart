@@ -1,7 +1,11 @@
 // Stand-ins for the services, so tests run without a phone.
 
+import 'dart:typed_data';
+
 import 'package:sudoq/models/app_settings.dart';
 import 'package:sudoq/models/day_flags.dart';
+import 'package:sudoq/models/focus_settings.dart';
+import 'package:sudoq/models/gate_info.dart';
 import 'package:sudoq/models/installed_app.dart';
 import 'package:sudoq/models/tracked_app.dart';
 import 'package:sudoq/models/usage_result.dart';
@@ -57,8 +61,29 @@ class FakeUsageService implements UsageService {
           ? const UsageData({})
           : const UsageUnavailable(UsageProblem.noData);
     }
-    return UsageData(data);
+    return UsageData(
+      data,
+      launches: day == today ? launches : const {},
+      unlocks: day == today ? unlocks : 0,
+    );
   }
+
+  /// How often each app was opened today, and phone unlocks today.
+  Map<String, int> launches = {};
+  int unlocks = 0;
+
+  /// Minutes per hour of today that [hourlyUsage] returns.
+  List<int>? hourly;
+
+  @override
+  Future<Uint8List?> appIcon(String packageName) async => null;
+
+  @override
+  Future<List<int>?> hourlyUsage(
+    DateTime start,
+    DateTime end, {
+    required List<String> packages,
+  }) async => access ? hourly : null;
 
   /// The test's idea of "now", so today can be told apart from past days.
   DateTime now = DateTime(2026, 11, 14, 15, 0);
@@ -112,14 +137,14 @@ class FakeNotificationService implements NotificationService {
   @override
   Future<void> showWarning({
     required TrackedApp app,
-    required int usedMinutes,
-  }) async => shown.add('warning:${app.packageName}:$usedMinutes');
+    required int usedSeconds,
+  }) async => shown.add('warning:${app.packageName}:${usedSeconds ~/ 60}');
 
   @override
   Future<void> showLimitReached({
     required TrackedApp app,
-    required int usedMinutes,
-  }) async => shown.add('limit:${app.packageName}:$usedMinutes');
+    required int usedSeconds,
+  }) async => shown.add('limit:${app.packageName}:${usedSeconds ~/ 60}');
 }
 
 class FakeBackgroundService implements BackgroundService {
@@ -142,13 +167,25 @@ class FakeBlockerService implements BlockerService {
   bool enabled = false;
   int? historyStartMs;
   Map<String, BlockRule> rules = {};
+  FocusSettings focus = FocusSettings();
 
+  /// Set to a package name to act as if that app was just blocked.
   String? pendingGate;
+  GateReason pendingReason = GateReason.limit;
   final List<String> passed = [];
   int wentHome = 0;
 
   @override
   Future<bool> hasOverlayPermission() async => overlay;
+
+  bool batteryUnrestricted = true;
+  bool batterySettingsOpened = false;
+
+  @override
+  Future<bool> isBatteryUnrestricted() async => batteryUnrestricted;
+
+  @override
+  Future<void> openBatterySettings() async => batterySettingsOpened = true;
 
   @override
   Future<void> openOverlaySettings() async => overlaySettingsOpened = true;
@@ -158,17 +195,22 @@ class FakeBlockerService implements BlockerService {
     required bool enabled,
     required int? historyStartMs,
     required Map<String, BlockRule> rules,
+    required FocusSettings focus,
   }) async {
     this.enabled = enabled;
     this.historyStartMs = historyStartMs;
     this.rules = rules;
+    // Through JSON, as the real blocker receives it.
+    this.focus = FocusSettings.fromJson(focus.toJson());
   }
 
   @override
-  Future<String?> takePendingGate() async {
+  Future<PendingGate?> takePendingGate() async {
     final gate = pendingGate;
     pendingGate = null;
-    return gate;
+    return gate == null
+        ? null
+        : PendingGate(packageName: gate, reason: pendingReason);
   }
 
   @override
@@ -214,7 +256,7 @@ class TestApp {
     await state.completeOnboarding();
     await state.setTracked(usage.installed.first, true);
     final app = state.trackedApps.first;
-    if (limit != null) await state.setLimit(app, limit);
+    if (limit != null) await state.setLimit(app, limit * 60);
     return app;
   }
 }

@@ -75,7 +75,7 @@ class UsageMonitor {
     if (current.onboarded && !current.monitoringPaused && canEvaluate) {
       final outcome = evaluateUsage(
         tracked: current.tracked,
-        minutes: _combine(today, extraMinutes),
+        seconds: _combine(today, extraMinutes),
         flags: flags,
       );
       events = outcome.events;
@@ -92,13 +92,12 @@ class UsageMonitor {
     );
   }
 
-  /// Usage of the monitored apps for the days before today, oldest first.
+  /// Usage of every app for the days before today, oldest first.
   ///
   /// Past days never change, so each is read from Android once and then
   /// kept in local storage. Days without data come back with no minutes.
   Future<List<DayUsage>> pastDays(DateTime now, AppSettings settings) async {
     final days = previousDays(now, pastDayCount);
-    final tracked = {for (final app in settings.tracked) app.packageName};
     final saved = await storage.loadSummaries();
     final hasAccess = await usage.hasAccess();
     final historyStart = settings.historyStartMs;
@@ -130,8 +129,11 @@ class UsageMonitor {
 
       final reading = await usage.usageBetween(start, end);
       if (reading is UsageData) {
+        // Every app that was used is kept, so the charts can show the
+        // whole day. Apps not listed were not used.
         final minutes = {
-          for (final package in tracked) package: reading.minutesFor(package),
+          for (final entry in reading.minutes.entries)
+            if (entry.value > 0) entry.key: entry.value,
         };
         saved[key] = minutes;
         changed = true;
@@ -167,11 +169,12 @@ class UsageMonitor {
     return (start: midnight, shortened: false);
   }
 
+  /// Today's seconds per app, plus demo-mode minutes ([extra]).
   Map<String, int> _combine(UsageResult today, Map<String, int> extra) {
-    final minutes = <String, int>{if (today is UsageData) ...today.minutes};
+    final seconds = <String, int>{if (today is UsageData) ...today.seconds};
     for (final entry in extra.entries) {
-      minutes[entry.key] = (minutes[entry.key] ?? 0) + entry.value;
+      seconds[entry.key] = (seconds[entry.key] ?? 0) + entry.value * 60;
     }
-    return minutes;
+    return seconds;
   }
 }

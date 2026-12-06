@@ -3,7 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
-import 'app_selection_screen.dart';
+import 'home_shell.dart';
 
 /// Step 01: explain the purpose and the two permissions (FR01).
 ///
@@ -18,11 +18,8 @@ class OnboardingScreen extends StatelessWidget {
   Future<void> _finish(BuildContext context) async {
     await appState.completeOnboarding();
     if (!context.mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => const AppSelectionScreen(firstRun: true),
-      ),
-    );
+    Navigator.of(context)
+        .pushReplacement(MaterialPageRoute(builder: (_) => const HomeShell()));
   }
 
   @override
@@ -39,12 +36,18 @@ class OnboardingScreen extends StatelessWidget {
               padding: const EdgeInsets.all(24),
               children: [
                 const SizedBox(height: 24),
-                Text('suDOq', style: text.displaySmall),
+                Center(
+                  child: Image.asset(
+                    'assets/logo.png',
+                    height: 160,
+                    semanticLabel: 'suDOq',
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Text(
-                  'Set your own daily goals for the apps you choose. When '
-                  'you open an app that is past its goal, you solve a short '
-                  'Sudoku before you can keep using it.',
+                  'See your screen time, set daily limits for the apps you '
+                  'choose, and block distractions with focus mode. A '
+                  'blocked app opens only after you solve a short Sudoku.',
                   style: text.bodyLarge,
                 ),
                 const SizedBox(height: 24),

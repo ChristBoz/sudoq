@@ -1,21 +1,32 @@
 // SERVICES: the only code that talks to the outside world.
-// This one controls the blocker: the Kotlin service that notices when an
-// app past its daily goal is opened and brings suDOq's puzzle to the
-// front. It decides nothing; it passes the rules along and reports back.
+// This one controls the blocker: the Kotlin service that notices when a
+// blocked app is opened and brings suDOq's puzzle to the front.
+// It decides nothing; it passes the rules along and reports back.
 
 import 'dart:convert';
 
 import 'package:sudoq_usage/sudoq_usage.dart';
 
-/// One app the blocker should stop once its goal is reached.
+import '../models/focus_settings.dart';
+import '../models/gate_info.dart';
+
+/// One app the blocker should stop once its daily limit is reached.
 class BlockRule {
-  const BlockRule({required this.limitMinutes, this.extraMinutes = 0});
+  const BlockRule({required this.limitSeconds, this.extraSeconds = 0});
 
-  /// The daily goal in minutes.
-  final int limitMinutes;
+  /// The daily limit in seconds.
+  final int limitSeconds;
 
-  /// Demo-mode simulated minutes, counted on top of measured usage.
-  final int extraMinutes;
+  /// Demo-mode simulated time in seconds, counted on top of measured usage.
+  final int extraSeconds;
+}
+
+/// An app the blocker just stopped.
+class PendingGate {
+  const PendingGate({required this.packageName, required this.reason});
+
+  final String packageName;
+  final GateReason reason;
 }
 
 abstract class BlockerService {
@@ -26,16 +37,24 @@ abstract class BlockerService {
   /// Opens the Android screen where that permission is granted.
   Future<void> openOverlaySettings();
 
+  /// Whether battery optimisation is off for suDOq. When it is on, phones
+  /// (Samsung especially) may stop the blocker in the background.
+  Future<bool> isBatteryUnrestricted();
+
+  /// Opens suDOq's page in Android settings, to change battery usage.
+  Future<void> openBatterySettings();
+
   /// Tells the blocker what to watch. [enabled] false stops it.
-  /// [rules] maps package name -> rule, for monitored apps with a goal.
+  /// [rules] maps package name -> daily limit. [focus] is focus mode.
   Future<void> configure({
     required bool enabled,
     required int? historyStartMs,
     required Map<String, BlockRule> rules,
+    required FocusSettings focus,
   });
 
-  /// The package the blocker just stopped, or null. Asking clears it.
-  Future<String?> takePendingGate();
+  /// The app the blocker just stopped, or null. Asking clears it.
+  Future<PendingGate?> takePendingGate();
 
   /// The puzzle was solved: let the app be used until the user leaves it,
   /// and bring it back to the front.
@@ -63,10 +82,27 @@ class AndroidBlockerService implements BlockerService {
   }
 
   @override
+  Future<bool> isBatteryUnrestricted() async {
+    try {
+      return await SudoqUsage.isBatteryUnrestricted();
+    } catch (_) {
+      return true; // not on Android: nothing can stop the blocker
+    }
+  }
+
+  @override
+  Future<void> openBatterySettings() async {
+    try {
+      await SudoqUsage.openBatterySettings();
+    } catch (_) {}
+  }
+
+  @override
   Future<void> configure({
     required bool enabled,
     required int? historyStartMs,
     required Map<String, BlockRule> rules,
+    required FocusSettings focus,
   }) async {
     final json = jsonEncode({
       'enabled': enabled,
@@ -74,10 +110,11 @@ class AndroidBlockerService implements BlockerService {
       'apps': {
         for (final entry in rules.entries)
           entry.key: {
-            'limit': entry.value.limitMinutes,
-            'extra': entry.value.extraMinutes,
+            'limitSeconds': entry.value.limitSeconds,
+            'extraSeconds': entry.value.extraSeconds,
           },
       },
+      'focus': focus.toJson(),
     });
     try {
       await SudoqUsage.configureBlocker(json);
@@ -87,9 +124,14 @@ class AndroidBlockerService implements BlockerService {
   }
 
   @override
-  Future<String?> takePendingGate() async {
+  Future<PendingGate?> takePendingGate() async {
     try {
-      return await SudoqUsage.takePendingGate();
+      final raw = await SudoqUsage.takePendingGate();
+      if (raw == null) return null;
+      return PendingGate(
+        packageName: raw.packageName,
+        reason: raw.reason == 'focus' ? GateReason.focus : GateReason.limit,
+      );
     } catch (_) {
       return null;
     }

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../logic/time_format.dart';
 import 'sudoku_screen.dart';
 
 /// Step 05: limit-reached notice with three choices (FR07).
@@ -12,13 +13,13 @@ class LimitReachedScreen extends StatelessWidget {
   const LimitReachedScreen({
     super.key,
     required this.appName,
-    required this.usedMinutes,
-    required this.limitMinutes,
+    required this.usedSeconds,
+    required this.limitSeconds,
   });
 
   final String appName;
-  final int usedMinutes;
-  final int limitMinutes;
+  final int usedSeconds;
+  final int limitSeconds;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +36,8 @@ class LimitReachedScreen extends StatelessWidget {
                 Text('You reached your goal', style: text.headlineMedium),
                 const SizedBox(height: 12),
                 Text(
-                  '$appName: $usedMinutes of $limitMinutes min today. '
+                  '$appName: ${formatDuration(usedSeconds)} of '
+                  '${formatDuration(limitSeconds)} today. '
                   'Try a quick Sudoku break?',
                   style: text.bodyLarge,
                 ),

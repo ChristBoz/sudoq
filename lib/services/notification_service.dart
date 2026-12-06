@@ -4,6 +4,7 @@
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../logic/time_format.dart';
 import '../models/tracked_app.dart';
 
 /// Where a tap on a notification should take the user.
@@ -29,13 +30,13 @@ abstract class NotificationService {
   Future<bool> requestPermission();
 
   /// FR06: usage reached 80% of the goal.
-  Future<void> showWarning({required TrackedApp app, required int usedMinutes});
+  Future<void> showWarning({required TrackedApp app, required int usedSeconds});
 
-  /// FR07: usage reached the goal. Has "Play Sudoku", "View usage" and
+  /// FR07: usage reached the limit. Has "Play Sudoku", "View usage" and
   /// "Dismiss" buttons.
   Future<void> showLimitReached({
     required TrackedApp app,
-    required int usedMinutes,
+    required int usedSeconds,
   });
 }
 
@@ -101,23 +102,26 @@ class LocalNotificationService implements NotificationService {
   @override
   Future<void> showWarning({
     required TrackedApp app,
-    required int usedMinutes,
+    required int usedSeconds,
   }) => _show(
     id: _idFor(app.packageName, 1),
-    title: '${app.name}: 80% of your goal',
-    body: '$usedMinutes of ${app.limitMinutes} min used today.',
+    title: '${app.name}: 80% of your limit',
+    body:
+        '${formatDuration(usedSeconds)} of '
+        '${formatDuration(app.limitSeconds ?? 0)} used today.',
     payload: 'warn|${app.packageName}',
   );
 
   @override
   Future<void> showLimitReached({
     required TrackedApp app,
-    required int usedMinutes,
+    required int usedSeconds,
   }) => _show(
     id: _idFor(app.packageName, 2),
-    title: 'You reached your ${app.name} goal',
+    title: 'You reached your ${app.name} limit',
     body:
-        '$usedMinutes of ${app.limitMinutes} min today. '
+        '${formatDuration(usedSeconds)} of '
+        '${formatDuration(app.limitSeconds ?? 0)} today. '
         'Try a quick Sudoku break?',
     payload: 'limit|${app.packageName}',
     actions: const [

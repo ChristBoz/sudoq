@@ -26,7 +26,23 @@ class _SudokuBoardState extends State<SudokuBoard> {
   int? _col;
   String? _message;
 
+  /// True right after "Check": wrong digits are marked until the next move.
+  bool _checking = false;
+
   SudokuGame get _game => widget.game;
+
+  /// Marks the digits that do not match the answer, without revealing it.
+  void _check() {
+    setState(() {
+      final wrong = _game.wrongCount;
+      _checking = wrong > 0;
+      _message = switch (wrong) {
+        0 => 'No mistakes so far. Keep going!',
+        1 => '1 digit is wrong. It is marked with ✗.',
+        _ => '$wrong digits are wrong. They are marked with ✗.',
+      };
+    });
+  }
 
   void _select(int row, int col) {
     setState(() {
@@ -43,6 +59,7 @@ class _SudokuBoardState extends State<SudokuBoard> {
       return;
     }
     setState(() {
+      _checking = false;
       if (!_game.setCell(row, col, value)) {
         _message = 'Clues cannot be changed.';
       } else if (_game.hasConflict(row, col)) {
@@ -59,6 +76,7 @@ class _SudokuBoardState extends State<SudokuBoard> {
       _game.reset();
       _row = _col = null;
       _message = null;
+      _checking = false;
     });
     widget.onChanged?.call();
   }
@@ -109,6 +127,16 @@ class _SudokuBoardState extends State<SudokuBoard> {
               ),
             ],
           ),
+        if (!done)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: OutlinedButton.icon(
+              key: const ValueKey('check'),
+              onPressed: _check,
+              icon: const Icon(Icons.fact_check_outlined),
+              label: const Text('Check my answers'),
+            ),
+          ),
       ],
     );
   }
@@ -134,6 +162,8 @@ class _SudokuBoardState extends State<SudokuBoard> {
     final value = _game.cells[r][c];
     final clue = _game.isClue(r, c);
     final conflict = _game.hasConflict(r, c);
+    final wrong = _checking && _game.isWrong(r, c);
+    final bad = (conflict || wrong) && !clue;
     final selected = r == _row && c == _col;
     BorderSide side(bool thick) =>
         BorderSide(color: scheme.outline, width: thick ? 3 : 1);
@@ -141,7 +171,8 @@ class _SudokuBoardState extends State<SudokuBoard> {
       label:
           'Row ${r + 1}, column ${c + 1}, '
           '${value == 0 ? 'empty' : value}'
-          '${clue ? ', clue' : ''}${conflict ? ', conflict' : ''}',
+          '${clue ? ', clue' : ''}${conflict ? ', conflict' : ''}'
+          '${wrong ? ', wrong' : ''}',
       button: true,
       child: InkWell(
         key: ValueKey('cell-$r-$c'),
@@ -161,13 +192,20 @@ class _SudokuBoardState extends State<SudokuBoard> {
               right: side(c == SudokuGame.size - 1),
             ),
           ),
-          // Conflicts are marked with "!" as well as colour (NFR05).
+          // Conflicts are marked with "!" and wrong digits (after "Check")
+          // with "✗", as well as by colour (NFR05).
           child: Text(
-            value == 0 ? '' : (conflict && !clue ? '$value!' : '$value'),
+            value == 0
+                ? ''
+                : wrong && !clue
+                ? '$value✗'
+                : conflict && !clue
+                ? '$value!'
+                : '$value',
             style: TextStyle(
               fontSize: 28,
               fontWeight: clue ? FontWeight.bold : FontWeight.normal,
-              color: conflict && !clue ? scheme.error : null,
+              color: bad ? scheme.error : null,
             ),
           ),
         ),

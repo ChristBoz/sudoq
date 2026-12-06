@@ -83,7 +83,7 @@ class BlockerService : Service() {
     /** One look at the screen. */
     private fun poll() {
         val config = BlockerConfig.load(this)
-        if (!config.enabled || config.apps.isEmpty()) {
+        if (config.isIdle) {
             stopSelf()
             return
         }
@@ -101,20 +101,32 @@ class BlockerService : Service() {
         val passed = BlockerState.passedPackage
         if (passed != null && passed != current) BlockerState.passedPackage = null
 
-        val rule = config.apps[current] ?: return
+        val rule = config.apps[current]
+        val inFocus = config.focus.apps.contains(current) && config.focus.isActive(now)
+        if (rule == null && !inFocus) return
         if (BlockerState.passedPackage == current) return
 
-        // Adding up usage is not free, so it is redone only when the app
-        // on screen changes, or every few seconds while it stays open.
-        if (checkedPackage != current || now - checkedAt > RECHECK_MS) {
-            val usedMinutes = minutesToday(current, config.historyStartMs, now)
-            goalReached = usedMinutes + rule.extraMinutes >= rule.limitMinutes
-            checkedPackage = current
-            checkedAt = now
+        // Two reasons to block: focus mode is on for this app, or its
+        // daily limit is reached.
+        var reason: String? = null
+        if (inFocus) {
+            reason = "focus"
+        } else if (rule != null) {
+            // Adding up usage is not free, so it is redone only when the
+            // app on screen changes, or every few seconds while it stays
+            // open.
+            if (checkedPackage != current || now - checkedAt > RECHECK_MS) {
+                val usedSeconds = secondsToday(current, config.historyStartMs, now)
+                goalReached = usedSeconds + rule.extraSeconds >= rule.limitSeconds
+                checkedPackage = current
+                checkedAt = now
+            }
+            if (goalReached) reason = "limit"
         }
 
-        if (goalReached && now - lastGateAt > GATE_GAP_MS && Settings.canDrawOverlays(this)) {
+        if (reason != null && now - lastGateAt > GATE_GAP_MS && Settings.canDrawOverlays(this)) {
             lastGateAt = now
+            BlockerState.pendingReason = reason
             BlockerState.pendingGate = current
             bringSudoqToFront()
         }
@@ -136,7 +148,7 @@ class BlockerService : Service() {
         }
     }
 
-    private fun minutesToday(
+    private fun secondsToday(
         pkg: String,
         historyStartMs: Long,
         now: Long
@@ -151,7 +163,7 @@ class BlockerService : Service() {
         val start = maxOf(midnight, historyStartMs)
         val usage = UsageReader.read(this, start, now)["usageMs"] as? Map<*, *>
         val ms = (usage?.get(pkg) as? Long) ?: 0L
-        return (ms / 60_000L).toInt()
+        return (ms / 1_000L).toInt()
     }
 
     private fun bringSudoqToFront() {
@@ -183,7 +195,7 @@ class BlockerService : Service() {
         val notification =
             builder
                 .setContentTitle("suDOq is watching your daily goals")
-                .setContentText("A Sudoku appears when you open an app past its goal.")
+                .setContentText("A Sudoku appears when you open a limited app.")
                 .setSmallIcon(applicationInfo.icon)
                 .setOngoing(true)
                 .build()
@@ -213,7 +225,7 @@ class BlockerService : Service() {
             val config = BlockerConfig.load(context)
             val intent = Intent(context, BlockerService::class.java)
             try {
-                if (config.enabled && config.apps.isNotEmpty()) {
+                if (!config.isIdle) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         context.startForegroundService(intent)
                     } else {

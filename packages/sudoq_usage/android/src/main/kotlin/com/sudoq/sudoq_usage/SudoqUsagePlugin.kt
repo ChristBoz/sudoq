@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
@@ -27,13 +28,17 @@ import java.util.concurrent.Executors
  *  - hasUsageAccess       -> Boolean
  *  - openUsageSettings    -> opens the Android "Usage access" screen
  *  - getInstalledApps     -> List of {package, name, category}
- *  - getUsage(start,end)  -> {eventCount, usageMs: {package: milliseconds}}
+ *  - getUsage(start,end)  -> {eventCount, usageMs, launches, unlocks}
+ *  - getHourlyUsage(start,end,packages?) -> milliseconds per hour
+ *  - getAppIcon(package,size) -> PNG bytes
  *
  *  Blocker
  *  - hasOverlayPermission -> Boolean ("Display over other apps")
  *  - openOverlaySettings  -> opens the screen where it is granted
+ *  - isBatteryUnrestricted -> Boolean (battery saver will not stop us)
+ *  - openBatterySettings  -> opens suDOq's page in Android settings
  *  - configureBlocker(json) -> saves the rules, starts/stops the service
- *  - takePendingGate      -> package that was just blocked, or null
+ *  - takePendingGate      -> {package, reason} just blocked, or null
  *  - passGate(package)    -> puzzle solved: allow the app and reopen it
  *  - goHome               -> puzzle refused: go to the home screen
  */
@@ -78,8 +83,39 @@ class SudoqUsagePlugin :
                 inBackground(result) { UsageReader.read(context, start, end) }
             }
 
+            "getHourlyUsage" -> {
+                val start = call.argument<Number>("start")?.toLong()
+                val end = call.argument<Number>("end")?.toLong()
+                val include = call.argument<List<String>>("packages")?.toSet()
+                if (start == null || end == null || end < start) {
+                    result.error("bad_arguments", "start and end are required", null)
+                    return
+                }
+                inBackground(result) { UsageReader.hourly(context, start, end, include) }
+            }
+
+            "getAppIcon" -> {
+                val pkg = call.argument<String>("package")
+                val size = call.argument<Number>("size")?.toInt() ?: 96
+                if (pkg == null) {
+                    result.error("bad_arguments", "package is required", null)
+                    return
+                }
+                inBackground(result) { AppLister.icon(context, pkg, size) }
+            }
+
             // ---- Blocker --------------------------------------------------
             "hasOverlayPermission" -> result.success(Settings.canDrawOverlays(context))
+
+            "isBatteryUnrestricted" -> {
+                val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                result.success(power.isIgnoringBatteryOptimizations(context.packageName))
+            }
+
+            "openBatterySettings" -> {
+                openBatterySettings()
+                result.success(null)
+            }
 
             "openOverlaySettings" -> {
                 openOverlaySettings()
@@ -100,7 +136,13 @@ class SudoqUsagePlugin :
             "takePendingGate" -> {
                 val pkg = BlockerState.pendingGate
                 BlockerState.pendingGate = null
-                result.success(pkg)
+                if (pkg == null) {
+                    result.success(null)
+                } else {
+                    result.success(
+                        mapOf("package" to pkg, "reason" to BlockerState.pendingReason)
+                    )
+                }
             }
 
             "passGate" -> {
@@ -132,6 +174,28 @@ class SudoqUsagePlugin :
         } catch (e: Exception) {
             context.startActivity(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    /**
+     * Opens suDOq's own page in Android settings, where battery usage can
+     * be set to "Unrestricted" (on Samsung: Battery → Unrestricted). This
+     * needs no special permission, unlike asking for the exemption
+     * directly, which Google Play restricts.
+     */
+    private fun openBatterySettings() {
+        val details =
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(details)
+        } catch (e: Exception) {
+            context.startActivity(
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         }

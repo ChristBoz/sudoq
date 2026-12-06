@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sudoq/models/gate_info.dart';
 
 import '../fakes.dart';
 
@@ -17,15 +18,15 @@ void main() {
 
       expect(t.blocker.enabled, isTrue);
       expect(t.blocker.rules.keys, ['app.video']);
-      expect(t.blocker.rules['app.video']!.limitMinutes, 45);
+      expect(t.blocker.rules['app.video']!.limitSeconds, 45 * 60);
     });
 
     test('a changed goal reaches it straight away', () async {
       final t = TestApp();
       final app = await t.trackVideo(limit: 45);
-      await t.state.setLimit(app, 20);
+      await t.state.setLimit(app, 20 * 60);
 
-      expect(t.blocker.rules['app.video']!.limitMinutes, 20);
+      expect(t.blocker.rules['app.video']!.limitSeconds, 20 * 60);
     });
 
     test('an unselected app is no longer blocked', () async {
@@ -55,7 +56,7 @@ void main() {
       t.state.setDemoMode(true);
       await t.state.simulateUsage(app, 15);
 
-      expect(t.blocker.rules['app.video']!.extraMinutes, 15);
+      expect(t.blocker.rules['app.video']!.extraSeconds, 15 * 60);
     });
 
     test('deleting history tells it to ignore earlier usage', () async {
@@ -86,17 +87,30 @@ void main() {
       await t.trackVideo(limit: 45);
       t.blocker.pendingGate = 'app.video';
 
-      final app = await t.state.takePendingGate();
-      expect(app!.name, 'Video');
-      expect(app.limitMinutes, 45);
+      final gate = await t.state.takePendingGate();
+      expect(gate!.appName, 'Video');
+      expect(gate.limitSeconds, 45 * 60);
+      expect(gate.reason, GateReason.limit);
       expect(await t.state.takePendingGate(), isNull);
+    });
+
+    test('a focus-mode block says so', () async {
+      final t = TestApp();
+      await t.state.start(); // loads the app names
+      t.blocker.pendingGate = 'app.social';
+      t.blocker.pendingReason = GateReason.focus;
+
+      final gate = await t.state.takePendingGate();
+      expect(gate!.appName, 'Social');
+      expect(gate.reason, GateReason.focus);
+      expect(gate.limitSeconds, isNull);
     });
 
     test('solving lets that app through; leaving goes home', () async {
       final t = TestApp();
       final app = await t.trackVideo(limit: 45);
 
-      await t.state.passGate(app);
+      await t.state.passGate(app.packageName);
       expect(t.blocker.passed, ['app.video']);
 
       await t.state.leaveGate();

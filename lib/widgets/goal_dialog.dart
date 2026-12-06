@@ -2,16 +2,19 @@
 // and report results back. They never touch state or services.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../logic/goal_validation.dart';
+import '../logic/time_format.dart';
 
-/// Asks for a daily goal in minutes.
+/// Asks for a daily limit as hours, minutes and seconds.
 ///
-/// Returns the new goal, or null if the user cancelled. Invalid input
-/// (0, negative, text) blocks saving and shows a message (AC05).
+/// Returns the new limit in seconds, or null if the user cancelled.
+/// Invalid input blocks saving and shows a message (AC05).
 ///
-/// When [suggestion] is given, it is offered as an optional starting
-/// point based on [averageMinutes] over [observedDays] days (FR05).
+/// [currentLimit] and [suggestion] are in seconds. When a suggestion is
+/// given, it is offered as an optional starting point based on
+/// [averageMinutes] over [observedDays] days (FR05).
 Future<int?> showGoalDialog(
   BuildContext context, {
   required String appName,
@@ -52,57 +55,119 @@ class _GoalDialog extends StatefulWidget {
 }
 
 class _GoalDialogState extends State<_GoalDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final _controller = TextEditingController(
-    text: widget.currentLimit?.toString() ?? '',
-  );
+  final _hours = TextEditingController();
+  final _minutes = TextEditingController();
+  final _seconds = TextEditingController();
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final current = widget.currentLimit;
+    if (current != null) _fill(current);
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _hours.dispose();
+    _minutes.dispose();
+    _seconds.dispose();
     super.dispose();
   }
 
+  /// Puts [total] seconds into the three boxes.
+  void _fill(int total) {
+    _hours.text = '${total ~/ 3600}';
+    _minutes.text = '${total % 3600 ~/ 60}';
+    _seconds.text = '${total % 60}';
+  }
+
   void _save() {
-    if (!_formKey.currentState!.validate()) return;
-    Navigator.of(context).pop(int.parse(_controller.text.trim()));
+    final error = validateDuration(_hours.text, _minutes.text, _seconds.text);
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    Navigator.of(context)
+        .pop(durationSeconds(_hours.text, _minutes.text, _seconds.text));
+  }
+
+  Widget _box(
+    TextEditingController controller,
+    String label, {
+    bool first = false,
+    bool last = false,
+  }) {
+    return Expanded(
+      child: TextField(
+        key: ValueKey('limit-$label'),
+        controller: controller,
+        autofocus: first,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        textInputAction: last ? TextInputAction.done : TextInputAction.next,
+        // Digits only (and a minus sign, so it can be refused with a message).
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9-]'))],
+        maxLength: 3,
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: '0',
+          counterText: '',
+          border: const OutlineInputBorder(),
+        ),
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        onSubmitted: last ? (_) => _save() : null,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final suggestion = widget.suggestion;
+    final theme = Theme.of(context);
     return AlertDialog(
-      title: Text('Daily goal for ${widget.appName}'),
+      title: Text('Daily limit for ${widget.appName}'),
       content: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextFormField(
-                controller: _controller,
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Minutes per day'),
-                validator: validateLimit,
-                onFieldSubmitted: (_) => _save(),
-              ),
-              if (suggestion != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  'Over the last ${widget.observedDays} days you used this '
-                  'app about ${widget.averageMinutes} min a day. '
-                  '$suggestion min could be a starting point. It is only a '
-                  'suggestion: choose what fits you.',
-                ),
-                TextButton(
-                  onPressed: () => _controller.text = '$suggestion',
-                  child: Text('Use $suggestion min'),
-                ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _box(_hours, 'Hours', first: true),
+                const SizedBox(width: 8),
+                _box(_minutes, 'Minutes'),
+                const SizedBox(width: 8),
+                _box(_seconds, 'Seconds', last: true),
               ],
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
+            if (suggestion != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Over the last ${widget.observedDays} days you used this '
+                'app about ${formatDuration(widget.averageMinutes * 60)} a '
+                'day. ${formatDuration(suggestion)} could be a starting '
+                'point. It is only a suggestion: choose what fits you.',
+              ),
+              TextButton(
+                onPressed: () => setState(() {
+                  _fill(suggestion);
+                  _error = null;
+                }),
+                child: Text('Use ${formatDuration(suggestion)}'),
+              ),
             ],
-          ),
+          ],
         ),
       ),
       actions: [

@@ -1,7 +1,9 @@
 // SERVICES: the only code that talks to the outside world.
 // This one talks to Android (through the Kotlin bridge in
 // packages/sudoq_usage) and turns raw answers into app models.
-// It contains no rules about goals or warnings.
+// It contains no rules about limits or warnings.
+
+import 'dart:typed_data';
 
 import 'package:sudoq_usage/sudoq_usage.dart';
 
@@ -18,10 +20,13 @@ abstract class UsageService {
   /// Opens the Android screen where the user grants usage access.
   Future<void> openAccessSettings();
 
-  /// Apps on the phone that could be monitored, sorted by name.
+  /// Apps on the phone, sorted by name.
   Future<List<InstalledApp>> installedApps();
 
-  /// Foreground minutes per app between [start] and [end].
+  /// An app's icon as PNG bytes, or null if there is none.
+  Future<Uint8List?> appIcon(String packageName);
+
+  /// Usage per app between [start] and [end].
   ///
   /// When Android returns nothing at all, the answer is "no data" rather
   /// than zero minutes. Pass [emptyMeansZero] for periods so short that
@@ -30,6 +35,14 @@ abstract class UsageService {
     DateTime start,
     DateTime end, {
     bool emptyMeansZero = false,
+  });
+
+  /// Foreground minutes in each one-hour slice between [start] and [end].
+  /// [packages] limits the count to those apps. Null when unavailable.
+  Future<List<int>?> hourlyUsage(
+    DateTime start,
+    DateTime end, {
+    required List<String> packages,
   });
 }
 
@@ -75,6 +88,15 @@ class AndroidUsageService implements UsageService {
   }
 
   @override
+  Future<Uint8List?> appIcon(String packageName) async {
+    try {
+      return await SudoqUsage.getAppIcon(packageName, size: 96);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Future<UsageResult> usageBetween(
     DateTime start,
     DateTime end, {
@@ -91,12 +113,41 @@ class AndroidUsageService implements UsageService {
       if (raw.eventCount == 0 && !emptyMeansZero) {
         return const UsageUnavailable(UsageProblem.noData);
       }
-      return UsageData({
-        for (final entry in raw.usageMs.entries)
-          entry.key: entry.value ~/ Duration.millisecondsPerMinute,
-      });
+      return UsageData(
+        {
+          for (final entry in raw.usageMs.entries)
+            entry.key: entry.value ~/ Duration.millisecondsPerMinute,
+        },
+        seconds: {
+          for (final entry in raw.usageMs.entries)
+            entry.key: entry.value ~/ Duration.millisecondsPerSecond,
+        },
+        launches: raw.launches,
+        unlocks: raw.unlocks,
+      );
     } catch (_) {
       return const UsageUnavailable(UsageProblem.error);
+    }
+  }
+
+  @override
+  Future<List<int>?> hourlyUsage(
+    DateTime start,
+    DateTime end, {
+    required List<String> packages,
+  }) async {
+    try {
+      if (!await SudoqUsage.hasUsageAccess()) return null;
+      final raw = await SudoqUsage.getHourlyUsage(
+        startMs: start.millisecondsSinceEpoch,
+        endMs: end.millisecondsSinceEpoch,
+        packages: packages,
+      );
+      return [
+        for (final ms in raw) (ms / Duration.millisecondsPerMinute).round(),
+      ];
+    } catch (_) {
+      return null;
     }
   }
 }
