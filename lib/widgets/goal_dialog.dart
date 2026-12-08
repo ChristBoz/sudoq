@@ -98,27 +98,46 @@ class _GoalDialogState extends State<_GoalDialog> {
     bool first = false,
     bool last = false,
   }) {
+    // The label sits above the box rather than inside its border: inside,
+    // "Minutes" and "Seconds" were cut off on phones with larger text.
     return Expanded(
-      child: TextField(
-        key: ValueKey('limit-$label'),
-        controller: controller,
-        autofocus: first,
-        keyboardType: TextInputType.number,
-        textAlign: TextAlign.center,
-        textInputAction: last ? TextInputAction.done : TextInputAction.next,
-        // Digits only (and a minus sign, so it can be refused with a message).
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9-]'))],
-        maxLength: 3,
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: '0',
-          counterText: '',
-          border: const OutlineInputBorder(),
-        ),
-        onChanged: (_) {
-          if (_error != null) setState(() => _error = null);
-        },
-        onSubmitted: last ? (_) => _save() : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.visible,
+            softWrap: false,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            key: ValueKey('limit-$label'),
+            controller: controller,
+            autofocus: first,
+            keyboardType: TextInputType.number,
+            textAlign: TextAlign.center,
+            textInputAction: last ? TextInputAction.done : TextInputAction.next,
+            // Digits only (and a minus sign, so it can be refused with a
+            // message).
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9-]')),
+            ],
+            maxLength: 3,
+            decoration: InputDecoration(
+              hintText: '0',
+              counterText: '',
+              semanticCounterText: label,
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            onSubmitted: last ? (_) => _save() : null,
+          ),
+        ],
       ),
     );
   }
